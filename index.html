@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kagiy Yawiy 泰雅學習部落</title>
+    
+    <!-- 1. 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 2. 載入 Babel 編譯器 -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- 3. 設定 ES 模組的 Import Map -->
+    <script type="importmap">
+        {
+            "imports": {
+                "react": "https://esm.sh/react@18.2.0",
+                "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+                "lucide-react": "https://esm.sh/lucide-react@0.292.0?deps=react@18.2.0",
+                "firebase/app": "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js",
+                "firebase/auth": "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js",
+                "firebase/firestore": "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js"
+            }
+        }
+    </script>
+
+    <style>
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        /* 提示框動畫 */
+        @keyframes slideUp {
+            from { transform: translateY(100%); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+        .toast-animate { animation: slideUp 0.3s ease-out forwards; }
+    </style>
+</head>
+<body class="bg-stone-100 text-stone-800 font-sans">
+    
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect, useRef } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { 
+          BookOpen, List, HelpCircle, Lock, Unlock, Link as LinkIcon, 
+          ChevronRight, Volume2, GraduationCap, Settings, User, X, 
+          FileText, PlayCircle, Home, Map, CheckCircle, Star, Cloud, 
+          Eye, EyeOff, Database, Trash2, Save, AlertTriangle, Info, RefreshCw
+        } from 'lucide-react';
+
+        import { initializeApp } from 'firebase/app';
+        import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+        import { getFirestore, collection, onSnapshot, doc, setDoc, deleteDoc, getDocs } from 'firebase/firestore';
+
+        // ==========================================
+        // ⚠️ 教師專屬雲端資料庫設定區塊
+        // ==========================================
+        // 👉 請把您申請的 Firebase 金鑰貼在這邊 (覆蓋掉下面的註解)
+        const myFirebaseConfig = {
+          apiKey: "AIzaSyD_iAAYzblkxf4BbELhdpyicgqcorjko1k",
+  authDomain: "kagiyyawiy-audio.firebaseapp.com",
+  projectId: "kagiyyawiy-audio",
+  storageBucket: "kagiyyawiy-audio.firebasestorage.app",
+  messagingSenderId: "314079410619",
+  appId: "1:314079410619:web:970b3b9e466d4ec1ba2c9e",
+  measurementId: "G-ZW9S7S8RPQ"
+        };
+
+        // 系統資料庫連線邏輯
+        let app, auth, db, appId = 'kagiy-yawiy-app';
+        let isFirebaseReady = false;
+
+        if (Object.keys(myFirebaseConfig).length > 0 && myFirebaseConfig.apiKey) {
+          app = initializeApp(myFirebaseConfig);
+          auth = getAuth(app);
+          db = getFirestore(app);
+          isFirebaseReady = true;
+        }
+
+        // --- 超強全域輔助函數：將文字轉為安全的 ID ---
+        const getSafeKey = (text) => {
+            if (!text) return '';
+            return text.toLowerCase()
+                       // 徹底移除所有常見標點符號，確保字詞比對完美吻合
+                       .replace(/[.,:;!?(){}\[\]'"’]/g, '') 
+                       .trim()
+                       .replace(/\s+/g, '_'); 
+        };
+
+        // --- ⚡ 無敵音檔播放器 (多重路由自動備援機制) ---
+        // 當 Google 嚴格的 CORS 阻擋時，會自動切換其他安全的通道抓取音檔
+        const playCloudAudio = (driveId, onError) => {
+            const urls = [
+                `https://drive.google.com/uc?export=download&id=${driveId}`,
+                `https://api.allorigins.win/raw?url=${encodeURIComponent('https://drive.google.com/uc?export=download&id=' + driveId)}`,
+                `https://corsproxy.io/?https://drive.google.com/uc?export=download&id=${driveId}`
+            ];
+            
+            let currentTry = 0;
+            
+            const tryPlay = () => {
+                if (currentTry >= urls.length) {
+                    if (onError) onError();
+                    return;
+                }
+                
+                const audio = new Audio(urls[currentTry]);
+                audio.play().catch(e => {
+                    console.warn(`[系統診斷] 播放路由 ${currentTry + 1} 受到阻擋，自動切換下一條備援通道...`);
+                    currentTry++;
+                    tryPlay();
+                });
+            };
+            
+            tryPlay();
+        };
+
+        // ==========================================
+        // 賽考利克泰雅語 課程資料庫
+        // ==========================================
+        const LEVEL_DATA = [
+          {
+            id: 1,
+            title: '第一階',
+            category: '初級族語考試內容',
+            lessons: [
+              {
+                id: '1-1', unit: '第一單元：上學去', title: "第1課 lokah su' ga?",
+                text: [
+                  { tayal: "lokah su' ga?", zh: "你好嗎？ (課文標題)" },
+                  { tayal: "sinsi pcbaq biru', lokah su' ga?", zh: "老師，你好嗎？" },
+                  { tayal: "lokah saku, lokah su' uzi'?", zh: "我很好，你也好嗎？" },
+                  { tayal: "aw, lokah saku uzi', mhway su' balay.", zh: "是的，我也很好，非常謝謝你。" }
+                ],
+                vocab: [
+                  { word: "lokah", meaning: "好 / 健康" }, 
+                  { word: "su'", meaning: "你 / 妳" },
+                  { word: "sinsi", meaning: "老師" },
+                  { word: "pcbaq", meaning: "教導" },
+                  { word: "biru'", meaning: "書本" },
+                  { word: "saku", meaning: "我" },
+                  { word: "uzi'", meaning: "也" },
+                  { word: "aw", meaning: "是的" },
+                  { word: "mhway", meaning: "謝謝" },
+                  { word: "balay", meaning: "非常 / 真的" }
+                ]
+              },
+              {
+                id: '1-2', unit: '第一單元：上學去', title: "第2課 kun ga mqwas biru'",
+                text: [
+                  { tayal: "kun ga mqwas biru'", zh: "我是學生 (課文標題)" },
+                  { tayal: "isu ga mqwas biru'?", zh: "你是學生嗎？" },
+                  { tayal: "aw, kun ga mqwas biru'.", zh: "是的，我是學生。" },
+                  { tayal: "hiya ga mqwas biru'?", zh: "他/她是學生嗎？" },
+                  { tayal: "iyat, hiya ga sinsi pcbaq biru'.", zh: "不是，他/她是老師。" }
+                ],
+                vocab: [
+                  { word: "ga", meaning: "主格標記 (是)" },
+                  { word: "mqwas", meaning: "唱歌/讀書" },
+                  { word: "biru'", meaning: "書本" },
+                  { word: "mqwas biru'", meaning: "學生" },
+                  { word: "isu", meaning: "你" },
+                  { word: "aw", meaning: "是的" },
+                  { word: "hiya", meaning: "他 / 她" },
+                  { word: "iyat", meaning: "不是" }
+                ]
+              },
+              {
+                id: '1-3', unit: '第一單元：上學去', title: "第3課 tuliq cikay",
+                text: [
+                  { tayal: "tuliq cikay", zh: "請起立 (課文標題)" },
+                  { tayal: "tuliq cikay!", zh: "請起立！" },
+                  { tayal: "hamiy cikay kmal.", zh: "說話請安靜/小聲一點。" },
+                  { tayal: "hamiy cikay mung.", zh: "請安靜聽。" },
+                  { tayal: "tama!", zh: "坐下！" }
+                ],
+                vocab: [
+                  { word: "tuliq", meaning: "起立 / 起來" },
+                  { word: "cikay", meaning: "一下 / 請" },
+                  { word: "hamiy", meaning: "安靜" },
+                  { word: "kmal", meaning: "說話" },
+                  { word: "mung", meaning: "聽" },
+                  { word: "tama", meaning: "坐下" }
+                ]
+              },
+              {
+                id: '1-4', unit: '第二單元：我的朋友', title: "第4課 ima lalu su'",
+                text: [
+                  { tayal: "ima lalu su'", zh: "你叫什麼名字？ (課文標題)" },
+                  { tayal: "pqutay misu cikay ha, ima lalu su?", zh: "請問你一下，你叫什麼名字？" },
+                  { tayal: "Yukan Pasang lalu mu.", zh: "我的名字是尤幹·巴桑。" },
+                  { tayal: "Yumin Hayung lalu nya?", zh: "他的名字是尤明·哈勇嗎？" },
+                  { tayal: "iyat, lalu nya ga Maray.", zh: "不是，他的名字是馬賴。" }
+                ],
+                vocab: [
+                  { word: "ima", meaning: "誰" },
+                  { word: "lalu", meaning: "名字" },
+                  { word: "pqutay", meaning: "問" },
+                  { word: "misu", meaning: "我...你" },
+                  { word: "Yukan", meaning: "尤幹 (人名)" },
+                  { word: "Pasang", meaning: "巴桑 (人名)" },
+                  { word: "Yumin", meaning: "尤明 (人名)" },
+                  { word: "Hayung", meaning: "哈勇 (人名)" },
+                  { word: "Maray", meaning: "馬賴 (人名)" },
+                  { word: "Lesa", meaning: "蕾莎 (人名)" }
+                ]
+              },
+              {
+                id: '1-5', unit: '第二單元：我的朋友', title: "第5課 lalu maku ga Watan",
+                text: [
+                  { tayal: "lalu maku ga Watan", zh: "我的名字叫瓦旦 (課文標題)" },
+                  { tayal: "lalu maku ga Watan.", zh: "我的名字叫瓦旦。" }
+                ],
+                vocab: [{ word: "maku", meaning: "我的" }, { word: "Watan", meaning: "瓦旦(人名)" }]
+              },
+              {
+                id: '1-6', unit: '第二單元：我的朋友', title: "第6課 hozil maku",
+                text: [
+                  { tayal: "hozil maku", zh: "我的狗 (課文標題)" },
+                  { tayal: "cyux qutux hozil maku:", zh: "我有一隻狗：" },
+                  { tayal: "hozil maku ga qalux.", zh: "我的狗是黑色的。" },
+                  { tayal: "sozyan maku balay.", zh: "我非常喜歡牠。" },
+                  { tayal: "pongan saku nya ke uzi.", zh: "牠也會聽我的話。" }
+                ],
+                vocab: [
+                  { word: "hozil", meaning: "狗" }, 
+                  { word: "qalux", meaning: "黑色" }, 
+                  { word: "sozyan", meaning: "喜歡" },
+                  { word: "balay", meaning: "非常 / 真的" },
+                  { word: "pongan", meaning: "聽" },
+                  { word: "ke", meaning: "話語" }
+                ]
+              },
+              {
+                id: '1-7', unit: '第三單元：在教室裡', title: "第7課 pira kawas su la?",
+                text: [
+                  { tayal: "pira kawas su la?", zh: "你幾歲了？ (課文標題)" },
+                  { tayal: "pira kawas su la?", zh: "你幾歲了？" }
+                ],
+                vocab: [{ word: "pira", meaning: "多少" }, { word: "kawas", meaning: "歲/年" }, { word: "la", meaning: "了(語氣詞)" }]
+              },
+              {
+                id: '1-8', unit: '第三單元：在教室裡', title: "第8課 mpuw kawas maku la",
+                text: [
+                  { tayal: "mpuw kawas maku la", zh: "我十歲了 (課文標題)" },
+                  { tayal: "mpuw kawas maku la.", zh: "我十歲了。" }
+                ],
+                vocab: [{ word: "mpuw", meaning: "十" }]
+              },
+              {
+                id: '1-9', unit: '第三單元：在教室裡', title: "第9課 ktaqun ta biru qani",
+                text: [
+                  { tayal: "ktaqun ta biru qani", zh: "我們來看這本書 (課文標題)" },
+                  { tayal: "ktaqun ta biru qani.", zh: "我們來看這本書。" }
+                ],
+                vocab: [{ word: "ktaqun", meaning: "看" }, { word: "ta", meaning: "我們(包含式)" }, { word: "biru", meaning: "書" }, { word: "qani", meaning: "這個" }]
+              },
+              {
+                id: '1-10', unit: '第三單元：在教室裡', title: "第10課 sbehuy ru qsya",
+                text: [
+                  { tayal: "sbehuy ru qsya", zh: "風和水 (課文標題)" },
+                  { tayal: "sbehuy ru qsya.", zh: "風和水。" }
+                ],
+                vocab: [{ word: "sbehuy", meaning: "風" }, { word: "ru", meaning: "和/與" }, { word: "qsya", meaning: "水" }]
+              }
+            ]
+          },
+          {
+            id: 2,
+            title: '第二階',
+            category: '初級族語考試內容',
+            lessons: [
+              { 
+                id: '2-1', unit: '第一單元：溫暖的家', title: '第1課 ngasal maku qani', 
+                text: [
+                  { tayal: "ngasal maku qani", zh: "這是我的家 (課文標題)" },
+                  { tayal: "ngasal maku qani.", zh: "這是我的家。" }
+                ], 
+                vocab: [{ word: "ngasal", meaning: "家" }] 
+              },
+              { 
+                id: '2-2', unit: '第一單元：溫暖的家', title: '第2課 pzyux balay squliq', 
+                text: [
+                  { tayal: "pzyux balay squliq maki ngasal maku", zh: "我家有很多人 (課文標題)" },
+                  { tayal: "pzyux balay squliq maki ngasal maku.", zh: "我家有很多人。" }
+                ], 
+                vocab: [{ word: "squliq", meaning: "人" }] 
+              }
+            ]
+          },
+          {
+            id: 3, title: '第三階', category: '初級族語考試內容', 
+            lessons: [{ id: '3-1', unit: '第一單元：大自然', title: '第1課 blaq balay wagi soni', text: [{ tayal: "blaq balay wagi soni", zh: "今天天氣很好 (課文標題)" }, { tayal: "blaq balay wagi soni.", zh: "今天天氣很好。" }], vocab: [{ word: "wagi", meaning: "太陽" }] }]
+          },
+          {
+            id: 4, title: '第四階', category: '中級族語考試內容',
+            lessons: [{ id: '4-1', unit: '第一單元：白天與黑夜', title: '第1課 wagi nyux mkura rhzyal', text: [{ tayal: "wagi nyux mkura rhzyal", zh: "太陽正照耀大地 (課文標題)" }, { tayal: "wagi nyux mkura rhzyal.", zh: "太陽正照耀大地。" }], vocab: [{ word: "rhzyal", meaning: "土地" }] }]
+          },
+          {
+            id: 5, title: '第五階', category: '中級族語考試內容',
+            lessons: [{ id: '5-1', unit: '第一單元：交通工具', title: '第1課 musa saku taqay turuy', text: [{ tayal: "musa saku taqay turuy", zh: "我要去搭車 (課文標題)" }, { tayal: "musa saku taqay turuy.", zh: "我要去搭車。" }], vocab: [{ word: "turuy", meaning: "車子" }] }]
+          },
+          {
+            id: 6, title: '第六階', category: '中級族語考試內容',
+            lessons: [{ id: '6-1', unit: '第一單元：我們的飲食', title: '第1課 maniq ta mami', text: [{ tayal: "maniq ta mami", zh: "我們來吃飯 (課文標題)" }, { tayal: "maniq ta mami.", zh: "我們來吃飯。" }], vocab: [{ word: "mami", meaning: "飯" }] }]
+          },
+          {
+            id: 7, title: '第七階', category: '中高級族語考試內容',
+            lessons: [{ id: '7-1', unit: '第一單元：算錢', title: '第1課 pira pila qani', text: [{ tayal: "pira pila qani", zh: "這個多少錢？ (課文標題)" }, { tayal: "pira pila qani?", zh: "這個多少錢？" }], vocab: [{ word: "pila", meaning: "錢" }] }]
+          },
+          {
+            id: 8, title: '第八階', category: '中高級族語考試內容',
+            lessons: [{ id: '8-1', unit: '第一單元：語言和民族', title: "第1課 ke' na Tayal", text: [{ tayal: "ke' na Tayal", zh: "泰雅語 (課文標題)" }, { tayal: "ke' na Tayal ga blaq balay pqwasan.", zh: "泰雅語很好聽。" }], vocab: [{ word: "ke'", meaning: "話語" }] }]
+          },
+          {
+            id: 9, title: '第九階', category: '中高級族語考試內容',
+            lessons: [{ id: '9-1', unit: '第一單元：祖先的智慧', title: '第1課 gaga na bnkis ta', text: [{ tayal: "gaga na bnkis ta", zh: "我們祖先的規範 (課文標題)" }, { tayal: "gaga na bnkis ta ga s'yanux ta.", zh: "我們祖先的規範是我們生活的依據。" }], vocab: [{ word: "gaga", meaning: "規範" }] }]
+          },
+          {
+            id: 10, title: '第十階', category: '中高級以上',
+            lessons: [{ id: '10-1', unit: '第一單元：民族與地理', title: '第1課 rhziyal Taywan qani', text: [{ tayal: "rhziyal Taywan qani", zh: "這塊台灣土地 (課文標題)" }, { tayal: "nyux ta ki'an rhziyal Taywan qani ga...", zh: "我們居住的這塊台灣土地..." }], vocab: [{ word: "Taywan", meaning: "台灣" }] }]
+          },
+          {
+            id: 11, title: '第十一階', category: '中高級以上',
+            lessons: [{ id: '11-1', unit: '第一單元：婚姻與家庭', title: '第1課 musa msqun', text: [{ tayal: "musa msqun", zh: "將要結婚 (課文標題)" }, { tayal: "musa msqun qu squliq.", zh: "人們將要結婚。" }], vocab: [{ word: "msqun", meaning: "結婚/在一起" }] }]
+          },
+          {
+            id: 12, title: '第十二階', category: '中高級以上',
+            lessons: [{ id: '12-1', unit: '第一單元：習俗與節慶', title: '第1課 ptnaqun ta kmita', text: [{ tayal: "ptnaqun ta kmita", zh: "我們應該平等看待 (課文標題)" }, { tayal: "ptnaqun ta kmita kwara ssquliq.", zh: "我們應該平等看待所有人。" }], vocab: [{ word: "ptnaqun", meaning: "平等/一樣" }] }]
+          }
+        ];
+
+        const CATEGORIES = [
+          '初級族語考試內容',
+          '中級族語考試內容',
+          '中高級族語考試內容',
+          '中高級以上'
+        ];
+
+        function App() {
+          const [appView, setAppView] = useState('home'); 
+          const [appMode, setAppMode] = useState('student'); 
+          
+          const [currentLevelId, setCurrentLevelId] = useState(1);
+          const [currentLessonId, setCurrentLessonId] = useState('1-1');
+          const [activeTab, setActiveTab] = useState('text'); 
+          
+          const [customQuizUrls, setCustomQuizUrls] = useState({});
+
+          const [user, setUser] = useState(null);
+          const [audioMappings, setAudioMappings] = useState({});
+
+          const [showTeacherLogin, setShowTeacherLogin] = useState(false);
+          const [isTeacherUnlocked, setIsTeacherUnlocked] = useState(false);
+          const [teacherPwd, setTeacherPwd] = useState('');
+          const [teacherPwdError, setTeacherPwdError] = useState(false);
+
+          // Toast 提示系統
+          const [toast, setToast] = useState({ show: false, message: '', type: 'info' });
+          const toastTimer = useRef(null);
+
+          const showToast = (message, type = 'info') => {
+            if (toastTimer.current) clearTimeout(toastTimer.current);
+            setToast({ show: true, message, type });
+            toastTimer.current = setTimeout(() => {
+              setToast({ show: false, message: '', type: 'info' });
+            }, 5000);
+          };
+
+          // --- 匿名登入 (維持穩定連線使用) ---
+          useEffect(() => {
+            if (!isFirebaseReady || !auth) return;
+            signInAnonymously(auth).catch(e => console.error("Firebase Auth Error:", e));
+            const unsubscribe = onAuthStateChanged(auth, setUser);
+            return () => unsubscribe();
+          }, []);
+
+          // --- 讀取 Firebase 資料庫 ---
+          // 這邊會將雲端的資料即時同步到畫面上，讓刪除與新增毫無延遲
+          useEffect(() => {
+            if (isFirebaseReady && db && user) {
+              const q = collection(db, 'artifacts', appId, 'public', 'data', 'audio_mappings');
+              const unsubscribe = onSnapshot(q, (snapshot) => {
+                const newMappings = {};
+                snapshot.forEach(doc => {
+                  newMappings[doc.id] = doc.data();
+                });
+                setAudioMappings(newMappings);
+              }, (error) => console.error("Firestore Listen Error:", error));
+              
+              return () => unsubscribe();
+            } else {
+              // 單機備用模式
+              const updateLocal = () => {
+                const localData = localStorage.getItem('audio_mappings');
+                if (localData) setAudioMappings(JSON.parse(localData));
+              };
+              updateLocal();
+              window.addEventListener('local-storage-update', updateLocal);
+              return () => window.removeEventListener('local-storage-update', updateLocal);
+            }
+          }, [user]);
+
+          // --- 播放音檔核心邏輯 (🌟 更新：只播雲端音檔，套用多重路由) ---
+          const playAudio = (text) => {
+            const safeFileName = getSafeKey(text);
+            
+            // 如果沒有在資料庫中找到對應的音檔，直接跳出提示並停止，不使用機器發音。
+            if (!audioMappings[safeFileName] || !audioMappings[safeFileName].driveId) {
+                showToast("耆老尚未錄製這段音檔，請稍候再試。", "info");
+                return;
+            }
+
+            let savedId = audioMappings[safeFileName].driveId;
+            const match = savedId.match(/(?:d\/|id=)([a-zA-Z0-9_-]{25,})/);
+            if (match) savedId = match[1];
+
+            // 啟動無敵播放器
+            playCloudAudio(savedId, () => {
+              showToast("⚠️ 無法播放！請確認 Google Drive 權限已設為「知道連結的任何人」，且檔案為【純音檔】(如 MP3/WAV)。", "error");
+            });
+          };
+
+          const currentLevel = LEVEL_DATA.find(l => l.id === currentLevelId);
+          const currentLesson = currentLevel?.lessons.find(l => l.id === currentLessonId) || currentLevel?.lessons[0];
+
+          const levelsByCategory = CATEGORIES.map(category => ({
+            category,
+            levels: LEVEL_DATA.filter(l => l.category === category)
+          }));
+
+          const navigateToApp = (mode, tab) => {
+            setAppMode(mode);
+            setActiveTab(tab);
+            setAppView('app');
+          };
+
+          const handleTeacherLogin = (e) => {
+            e.preventDefault();
+            if (teacherPwd === '660828') {
+              setIsTeacherUnlocked(true);
+              setShowTeacherLogin(false);
+              setTeacherPwdError(false);
+              setTeacherPwd('');
+              navigateToApp('teacher', 'audio');
+            } else {
+              setTeacherPwdError(true);
+            }
+          };
+
+          const handleLevelChange = (levelId) => {
+            setCurrentLevelId(levelId);
+            const newLevel = LEVEL_DATA.find(l => l.id === levelId);
+            if (newLevel && newLevel.lessons.length > 0) {
+              setCurrentLessonId(newLevel.lessons[0].id);
+            }
+            setActiveTab('text');
+          };
+
+          // ==========================================
+          // 畫面渲染區
+          // ==========================================
+
+          if (appView === 'home') {
+            return (
+              <div className="min-h-screen bg-stone-100 flex flex-col font-sans relative overflow-hidden">
+                <div className="absolute top-0 left-0 w-full h-full overflow-hidden z-0 pointer-events-none opacity-20">
+                  <Cloud size={400} className="absolute -bottom-20 -left-20 text-emerald-800" />
+                  <Cloud size={300} className="absolute top-40 -right-20 text-emerald-700" />
+                  <Star size={200} className="absolute -top-10 -left-10 text-amber-500" />
+                </div>
+
+                {showTeacherLogin && (
+                  <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden transform transition-all">
+                      <div className="bg-stone-800 p-5 flex justify-between items-center text-white">
+                        <h3 className="font-bold text-lg flex items-center tracking-wide"><Lock size={20} className="mr-2 text-amber-400"/> 耆老通關密語</h3>
+                        <button onClick={() => setShowTeacherLogin(false)} className="hover:bg-stone-700 p-1 rounded-full transition-colors"><X size={20}/></button>
+                      </div>
+                      <form onSubmit={handleTeacherLogin} className="p-8 bg-stone-50">
+                        <p className="text-stone-600 mb-6 text-sm text-center">請輸入教師密碼，以進入雲端管理獵場。</p>
+                        <input 
+                          type="password" 
+                          autoFocus
+                          placeholder="請輸入密碼"
+                          className={`w-full px-5 py-4 border-2 rounded-xl text-center text-xl tracking-widest focus:outline-none focus:ring-4 transition-all ${teacherPwdError ? 'border-red-400 focus:ring-red-200' : 'border-stone-300 focus:border-amber-500 focus:ring-amber-200'}`}
+                          value={teacherPwd}
+                          onChange={(e) => setTeacherPwd(e.target.value)}
+                        />
+                        {teacherPwdError && <p className="text-red-500 text-sm mt-3 text-center font-bold">密碼錯誤，請重新輸入！<br/>(提示：旮帥生日)</p>}
+                        <button type="submit" className="w-full mt-8 bg-stone-800 text-white font-bold text-lg py-4 rounded-xl hover:bg-black transition-colors shadow-lg">
+                          進入專區
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+                )}
+
+                <div className="z-10 flex-1 flex flex-col items-center justify-center p-6">
+                  <div className="text-center mb-16 animate-in fade-in slide-in-from-bottom-10 duration-700">
+                    <div className="inline-block bg-amber-500 text-white font-bold px-6 py-2 rounded-full text-xl mb-4 shadow-md tracking-wider">
+                      Lokah su!
+                    </div>
+                    <h1 className="text-5xl md:text-6xl font-extrabold text-stone-800 tracking-tight drop-shadow-sm mb-4">
+                      Kagiy Yawiy <span className="text-emerald-700">泰雅學習部落</span>
+                    </h1>
+                    <p className="text-xl text-stone-600 font-medium">賽考利克泰雅族語・十二年國教原住民族語文教材</p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-6xl w-full px-4">
+                    <button onClick={() => navigateToApp('student', 'text')} className="group bg-white rounded-3xl p-8 shadow-xl hover:shadow-2xl hover:-translate-y-2 transition-all duration-300 border-b-8 border-emerald-500 flex flex-col items-center text-center">
+                      <div className="bg-emerald-100 p-6 rounded-full mb-6 group-hover:scale-110 group-hover:bg-emerald-200 transition-all duration-300">
+                        <Map size={64} className="text-emerald-600" />
+                      </div>
+                      <h2 className="text-2xl font-extrabold text-stone-800 mb-3">小勇士學習營</h2>
+                      <div className="text-emerald-600 font-bold mb-3 bg-emerald-50 px-4 py-1 rounded-full text-sm">(學生學習網)</div>
+                      <p className="text-stone-500 font-medium leading-relaxed">
+                        跟著耆老的話語，探索豐富的課文與單詞。點擊聽發音，把族語帶入生活中！
+                      </p>
+                    </button>
+
+                    <button onClick={() => navigateToApp('student', 'quiz')} className="group bg-white rounded-3xl p-8 shadow-xl hover:shadow-2xl hover:-translate-y-2 transition-all duration-300 border-b-8 border-amber-500 flex flex-col items-center text-center">
+                      <div className="bg-amber-100 p-6 rounded-full mb-6 group-hover:scale-110 group-hover:bg-amber-200 transition-all duration-300">
+                        <CheckCircle size={64} className="text-amber-600" />
+                      </div>
+                      <h2 className="text-2xl font-extrabold text-stone-800 mb-3">智慧試煉石</h2>
+                      <div className="text-amber-600 font-bold mb-3 bg-amber-50 px-4 py-1 rounded-full text-sm">(學生測驗站)</div>
+                      <p className="text-stone-500 font-medium leading-relaxed">
+                        準備好驗收學習成果了嗎？接受老師指派的測驗任務，展現你的泰雅智慧！
+                      </p>
+                    </button>
+
+                    <button onClick={() => { if (isTeacherUnlocked) navigateToApp('teacher', 'audio'); else setShowTeacherLogin(true); }} className="group bg-white rounded-3xl p-8 shadow-xl hover:shadow-2xl hover:-translate-y-2 transition-all duration-300 border-b-8 border-stone-800 flex flex-col items-center text-center">
+                      <div className="bg-stone-200 p-6 rounded-full mb-6 group-hover:scale-110 group-hover:bg-stone-300 transition-all duration-300">
+                        <Lock size={64} className="text-stone-700" />
+                      </div>
+                      <h2 className="text-2xl font-extrabold text-stone-800 mb-3">部落耆老專區</h2>
+                      <div className="text-stone-600 font-bold mb-3 bg-stone-100 px-4 py-1 rounded-full text-sm">(教師登入)</div>
+                      <p className="text-stone-500 font-medium leading-relaxed">
+                        辛苦了！老師請進。在這裡綁定音檔與測驗，免修改程式碼自動更新。
+                      </p>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          }
+
+          return (
+            <div className="flex flex-col h-screen bg-stone-50 font-sans text-stone-800 relative">
+              
+              {/* 全域 Toast 提示框 */}
+              {toast.show && (
+                <div className="absolute bottom-8 left-1/2 transform -translate-x-1/2 z-50 flex items-center justify-center toast-animate pointer-events-none">
+                  <div className={`flex items-center px-6 py-4 rounded-full shadow-2xl backdrop-blur-md text-white font-bold tracking-wide ${toast.type === 'error' ? 'bg-red-500/90' : toast.type === 'success' ? 'bg-emerald-600/90' : 'bg-stone-800/90'}`}>
+                    {toast.type === 'error' ? <AlertTriangle size={20} className="mr-3" /> : <Info size={20} className="mr-3" />}
+                    {toast.message}
+                  </div>
+                </div>
+              )}
+
+              <header className="bg-emerald-800 text-white p-4 shadow-md flex justify-between items-center z-10 shrink-0">
+                <div className="flex items-center space-x-4">
+                  <button onClick={() => setAppView('home')} className="p-2 bg-emerald-700/50 hover:bg-emerald-600 rounded-full transition-colors" title="返回部落廣場">
+                    <Home size={28} className="text-emerald-100" />
+                  </button>
+                  <div className="w-px h-8 bg-emerald-600/50 mx-2"></div>
+                  <div>
+                    <h1 className="text-xl font-bold tracking-wide flex items-center">
+                      Kagiy Yawiy 泰雅學習部落 
+                      <span className="ml-3 px-2 py-0.5 bg-amber-500 text-xs rounded-md shadow-sm font-bold">
+                        {appMode === 'teacher' ? '耆老管理專區' : '小勇士模式'}
+                      </span>
+                    </h1>
+                  </div>
+                </div>
+                
+                {appMode === 'teacher' && (
+                  <div className={`flex items-center text-sm font-medium px-4 py-2 rounded-full ${isFirebaseReady ? 'text-emerald-200 bg-emerald-900/50' : 'text-amber-800 bg-amber-300/80'}`}>
+                    <Database size={16} className="mr-2" />
+                    {isFirebaseReady ? '雲端資料庫已連線' : '單機暫存模式'}
+                  </div>
+                )}
+              </header>
+
+              <div className="flex flex-1 overflow-hidden">
+                <aside className="w-72 bg-white border-r border-stone-200 overflow-y-auto shadow-sm shrink-0">
+                  <div className="p-5">
+                    <h2 className="text-lg font-bold text-stone-700 mb-5 border-b-2 border-emerald-100 pb-3 flex items-center">
+                      <Map className="mr-2 text-emerald-600" size={20} />
+                      學習階層地圖
+                    </h2>
+                    {levelsByCategory.map((group, idx) => (
+                      <div key={idx} className="mb-6">
+                        <h3 className="text-xs font-bold text-emerald-600 uppercase tracking-wider mb-3 px-2 flex items-center">
+                          <span className="w-2 h-2 rounded-full bg-amber-400 mr-2"></span>
+                          {group.category}
+                        </h3>
+                        <ul className="space-y-1.5">
+                          {group.levels.map(level => (
+                            <li key={level.id}>
+                              <button onClick={() => handleLevelChange(level.id)} className={`w-full text-left px-4 py-3 rounded-xl flex items-center transition-all ${currentLevelId === level.id ? 'bg-emerald-500 text-white font-bold shadow-md transform scale-[1.02]' : 'text-stone-600 hover:bg-stone-100 hover:text-emerald-700 font-medium'}`}>
+                                <span className={`w-8 text-center mr-1 text-lg ${currentLevelId === level.id ? 'text-emerald-100' : 'text-stone-400'}`}>{level.id}.</span>
+                                <span className="truncate">{level.title}</span>
+                                {currentLevelId === level.id && <ChevronRight size={18} className="ml-auto opacity-80" />}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </aside>
+
+                <main className="flex-1 flex flex-col h-full overflow-hidden bg-stone-100">
+                  <div className="bg-white shadow-sm z-0 shrink-0">
+                    <div className="px-8 pt-6 pb-4">
+                      <div className="flex items-center justify-between mb-4">
+                        <div>
+                          <span className="inline-block px-3 py-1 bg-amber-100 text-amber-800 text-xs font-bold rounded-full mb-2 border border-amber-200">
+                            {currentLevel.title} | {currentLevel.category}
+                          </span>
+                          <h2 className="text-2xl font-bold text-stone-800 flex items-center">
+                            {currentLesson?.unit} <ChevronRight className="mx-2 text-stone-300" size={20} /> 
+                            <span className="text-emerald-700">{currentLesson?.title}</span>
+                          </h2>
+                        </div>
+                      </div>
+
+                      <div className="flex space-x-3 overflow-x-auto pb-3 pt-2 scrollbar-hide">
+                        {currentLevel.lessons.map((lesson) => (
+                          <button key={lesson.id} onClick={() => { setCurrentLessonId(lesson.id); if (activeTab === 'text' || activeTab === 'vocab') setActiveTab('text'); }} className={`px-5 py-2.5 rounded-full whitespace-nowrap font-bold transition-all shadow-sm border ${currentLessonId === lesson.id ? 'bg-emerald-600 text-white border-emerald-700 scale-105' : 'bg-white text-stone-600 border-stone-200 hover:border-emerald-300 hover:text-emerald-700'}`}>
+                            {lesson.title}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    
+                    <div className="flex space-x-2 px-8 bg-stone-100 pt-3">
+                      <TabButton active={activeTab === 'text'} onClick={() => setActiveTab('text')} icon={<BookOpen size={20} />} label="課文探索" />
+                      <TabButton active={activeTab === 'vocab'} onClick={() => setActiveTab('vocab')} icon={<List size={20} />} label="單詞寶庫" />
+                      
+                      {appMode === 'student' && (
+                        <TabButton active={activeTab === 'quiz'} onClick={() => setActiveTab('quiz')} icon={<CheckCircle size={20} />} label="智慧試煉任務" />
+                      )}
+                      
+                      {appMode === 'teacher' && (
+                        <>
+                          <TabButton active={activeTab === 'audio'} onClick={() => setActiveTab('audio')} icon={<Database size={20} />} label="雲端音檔綁定" />
+                          <TabButton active={activeTab === 'quiz'} onClick={() => setActiveTab('quiz')} icon={<Settings size={20} />} label="設定測驗網址" />
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-8 bg-stone-100 bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px]">
+                    {activeTab === 'text' && currentLesson && (
+                      <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                        <div className="bg-white/80 backdrop-blur border border-emerald-200/50 text-emerald-800 p-4 rounded-2xl flex items-start text-sm shadow-sm">
+                          <HelpCircle className="mr-3 mt-0.5 shrink-0 text-amber-500" size={20} />
+                          <p className="text-base leading-relaxed">
+                            <strong>小勇士學習秘訣：</strong>點擊最前方的 <PlayCircle size={18} className="inline mx-1 text-emerald-600"/> 按鈕可聆聽【整句朗讀】，點擊【個別單字】也能單獨發音喔！(若沒有聲音，代表耆老還在錄製中)
+                          </p>
+                        </div>
+                        <div className="bg-white rounded-3xl shadow-md border border-stone-200/60 overflow-hidden">
+                          <div className="bg-emerald-600 px-8 py-5 border-b border-emerald-700 flex items-center relative overflow-hidden">
+                            <BookOpen className="text-emerald-100 mr-3 z-10" size={24} />
+                            <h3 className="text-xl font-bold text-white tracking-widest z-10">{currentLesson.title} 課文</h3>
+                          </div>
+                          <div className="p-8 space-y-5">
+                            {currentLesson.text.map((t, idx) => (
+                              <TextRow key={idx} item={t} playAudio={playAudio} isTitleRow={idx === 0} audioMappings={audioMappings} getSafeKey={getSafeKey} />
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {activeTab === 'vocab' && currentLesson && (
+                      <div className="max-w-4xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500">
+                        <div className="bg-white rounded-3xl shadow-md border border-stone-200/60 overflow-hidden mb-6">
+                           <div className="bg-emerald-600 px-8 py-5 border-b border-emerald-700 flex items-center relative overflow-hidden">
+                            <List className="text-emerald-100 mr-3 z-10" size={24} />
+                            <h3 className="text-xl font-bold text-white tracking-widest z-10">{currentLesson.title} 單詞寶庫</h3>
+                          </div>
+                          <div className="p-8 grid grid-cols-1 md:grid-cols-2 gap-6">
+                            {currentLesson.vocab.map((v, idx) => (
+                              <VocabCard key={idx} item={v} playAudio={playAudio} audioMappings={audioMappings} getSafeKey={getSafeKey} />
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {activeTab === 'audio' && appMode === 'teacher' && (
+                       <TeacherAudioManager audioMappings={audioMappings} setAudioMappings={setAudioMappings} isFirebaseReady={isFirebaseReady} db={db} appId={appId} showToast={showToast} getSafeKey={getSafeKey} playCloudAudio={playCloudAudio} />
+                    )}
+
+                    {activeTab === 'quiz' && currentLesson && (
+                      <div className="max-w-3xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500">
+                        {appMode === 'teacher' ? (
+                          <TeacherQuizManager lesson={currentLesson} customUrl={customQuizUrls[currentLesson.id] || ''} onUpdateCustomUrl={(url) => setCustomQuizUrls({...customQuizUrls, [currentLesson.id]: url})} showToast={showToast} />
+                        ) : (
+                          <StudentQuizView lesson={currentLesson} customUrl={customQuizUrls[currentLesson.id] || ''} />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </main>
+              </div>
+            </div>
+          );
+        }
+
+        // --- Sub Components ---
+
+        function TeacherAudioManager({ audioMappings, setAudioMappings, isFirebaseReady, db, appId, showToast, getSafeKey, playCloudAudio }) {
+          const [word, setWord] = useState('');
+          const [driveId, setDriveId] = useState('');
+          const [isDeleting, setIsDeleting] = useState(null); 
+          const [isClearingAll, setIsClearingAll] = useState(false);
+
+          // ⚡ 測試播放按鈕 (套用多重路由)
+          const testPlay = (driveId) => {
+              let finalDriveId = driveId;
+              const match = driveId.match(/(?:d\/|id=)([a-zA-Z0-9_-]{25,})/);
+              if (match) finalDriveId = match[1];
+
+              playCloudAudio(finalDriveId, () => {
+                  showToast("⚠️ 測試播放失敗！請確認檔案是「純音檔(MP3/WAV)」，且權限已設為「知道連結的任何人」。", "error");
+              });
+          };
+
+          const handleSave = async (e) => {
+            e.preventDefault();
+            if (!word.trim() || !driveId.trim()) return;
+
+            const safeKey = getSafeKey(word);
+            let finalDriveId = driveId.trim();
+            const match = finalDriveId.match(/(?:d\/|id=)([a-zA-Z0-9_-]{25,})/);
+            if (match) finalDriveId = match[1];
+
+            const newData = {
+                originalWord: word.trim(),
+                driveId: finalDriveId,
+                updatedAt: new Date().toISOString()
+            };
+
+            // ⚡ 閃電寫入 UI
+            setAudioMappings(prev => ({...prev, [safeKey]: newData}));
+            showToast(`「${word}」儲存成功！您可以點擊右側喇叭測試聲音。`, "success");
+            setWord('');
+            setDriveId('');
+
+            try {
+              // 寫入 Firebase
+              if (isFirebaseReady && db) {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'audio_mappings', safeKey);
+                await setDoc(docRef, newData);
+              } else {
+                 // 寫入 LocalStorage 備份
+                const existingData = JSON.parse(localStorage.getItem('audio_mappings') || '{}');
+                existingData[safeKey] = newData;
+                localStorage.setItem('audio_mappings', JSON.stringify(existingData));
+              }
+            } catch (error) {
+              console.error(error);
+              showToast("⚠️ 發生錯誤，無法儲存至資料庫。", "error");
+            }
+          };
+
+          const confirmDelete = async (safeKey) => {
+            // ⚡ 閃電刪除 UI
+            setAudioMappings(prev => {
+                const updated = {...prev};
+                delete updated[safeKey];
+                return updated;
+            });
+            setIsDeleting(null);
+            showToast("已成功刪除音檔對應。", "success");
+
+            try {
+              // 刪除 Firebase
+              if (isFirebaseReady && db) {
+                 await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'audio_mappings', safeKey));
+              } else {
+                 // 刪除 LocalStorage 備份
+                 const existingData = JSON.parse(localStorage.getItem('audio_mappings') || '{}');
+                 delete existingData[safeKey];
+                 localStorage.setItem('audio_mappings', JSON.stringify(existingData));
+              }
+            } catch(e) { 
+              console.error(e); 
+            }
+          };
+
+          // 🌟 清除所有快取與資料庫記錄
+          const handleClearAll = async () => {
+            if(!window.confirm("警告：這將會清除您目前綁定的【所有音檔記錄】！\n請確認您真的想要重新開始。")) return;
+
+            setIsClearingAll(true);
+            setAudioMappings({});
+            localStorage.removeItem('audio_mappings');
+            showToast("畫面與本機快取已清空，正在清理雲端資料庫...", "info");
+
+            if (isFirebaseReady && db) {
+              try {
+                const q = collection(db, 'artifacts', appId, 'public', 'data', 'audio_mappings');
+                const querySnapshot = await getDocs(q);
+                
+                const deletePromises = [];
+                querySnapshot.forEach((document) => {
+                  deletePromises.push(deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'audio_mappings', document.id)));
+                });
+
+                await Promise.all(deletePromises);
+                showToast("✅ 所有雲端音檔記錄已成功清除！", "success");
+              } catch (error) {
+                console.error("Error clearing database:", error);
+                showToast("⚠️ 雲端資料庫清理發生錯誤，但畫面已清空。", "error");
+              }
+            } else {
+               showToast("✅ 本機音檔記錄已成功清除！", "success");
+            }
+            setIsClearingAll(false);
+          }
+
+          return (
+            <div className="max-w-4xl mx-auto space-y-6">
+              
+              {!isFirebaseReady && (
+                <div className="bg-amber-50 border-l-4 border-amber-500 p-5 rounded-r-xl text-amber-800 shadow-sm animate-in fade-in duration-500">
+                  <h4 className="font-bold flex items-center text-lg mb-2"><HelpCircle size={20} className="mr-2"/> 單機暫存模式</h4>
+                  <p className="text-sm leading-relaxed">
+                    您尚未設定 Firebase 金鑰，目前音檔僅存在您的電腦中。若要同步給學生，請將申請好的金鑰貼入 <code>index.html</code> 中。
+                  </p>
+                </div>
+              )}
+
+              <div className="bg-white p-8 rounded-3xl shadow-lg border-2 border-emerald-100 relative">
+                <div className="flex justify-between items-start mb-6">
+                  <div>
+                    <h3 className="text-2xl font-bold text-emerald-800 mb-2 flex items-center">
+                      <Database className="mr-3" size={28} />
+                      音檔綁定中心
+                    </h3>
+                    <p className="text-stone-500 font-medium">
+                      請輸入泰雅語，並貼上 Google Drive ID。<br/>儲存後，您可以點擊列表旁的 <Volume2 size={16} className="inline text-amber-500"/> 進行「測試播放」，確認連結是否正常運作。
+                    </p>
+                  </div>
+                  <button onClick={handleClearAll} disabled={isClearingAll} className="flex items-center space-x-1 text-xs font-bold text-red-500 bg-red-50 hover:bg-red-100 py-2 px-4 rounded-full transition-colors">
+                     <RefreshCw size={14} className={isClearingAll ? 'animate-spin' : ''} />
+                     <span>{isClearingAll ? '清理中...' : '清除所有紀錄'}</span>
+                  </button>
+                </div>
+
+                <form onSubmit={handleSave} className="bg-emerald-50 p-6 rounded-2xl border border-emerald-200">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                    <div>
+                      <label className="block text-emerald-800 font-bold mb-2 text-sm">1. 泰雅語字詞 或 句子</label>
+                      <input type="text" placeholder="例如：lokah su' ga?" className="w-full px-4 py-3 border-2 border-emerald-200 rounded-xl focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 outline-none transition-all" value={word} onChange={(e) => setWord(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="block text-emerald-800 font-bold mb-2 text-sm">2. Google Drive 檔案 ID (或完整網址)</label>
+                      <input type="text" placeholder="例如：1wZf28GKL...ABC" className="w-full px-4 py-3 border-2 border-emerald-200 rounded-xl focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 outline-none transition-all" value={driveId} onChange={(e) => setDriveId(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end">
+                    <button type="submit" className="bg-emerald-600 text-white font-bold px-8 py-3 rounded-xl hover:bg-emerald-700 active:scale-95 transition-all shadow-md flex items-center">
+                      <Save size={18} className="mr-2" /> 儲存對應
+                    </button>
+                  </div>
+                </form>
+
+                <div className="mt-10">
+                  <h4 className="font-bold text-stone-700 mb-4 px-2 border-l-4 border-amber-400">
+                    目前已綁定的音檔 ({Object.keys(audioMappings).length} 筆)
+                  </h4>
+                  
+                  {Object.keys(audioMappings).length === 0 ? (
+                    <div className="text-center py-10 bg-stone-50 rounded-2xl border-2 border-dashed border-stone-200 text-stone-400 font-medium tracking-wide">目前資料庫尚無您的音檔紀錄，快來新增第一筆吧！</div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-4">
+                      {Object.entries(audioMappings).map(([safeKey, data]) => (
+                        <div key={safeKey} className="flex justify-between items-center bg-white p-4 rounded-xl border border-stone-200 shadow-sm hover:shadow-md transition-shadow">
+                          <div className="overflow-hidden pr-4 flex-1">
+                            <div className="font-extrabold text-emerald-800 text-lg font-serif mb-1">{data.originalWord || safeKey}</div>
+                            <div className="text-xs text-stone-400 font-mono truncate bg-stone-100 px-2 py-1 rounded inline-block max-w-full">ID: {data.driveId}</div>
+                          </div>
+                          
+                          <div className="flex items-center space-x-3 shrink-0">
+                            {/* ⚡ 測試播放按鈕 */}
+                            <button onClick={() => testPlay(data.driveId)} className="text-amber-600 bg-amber-50 hover:bg-amber-100 p-2 rounded-lg transition-colors flex items-center" title="測試您的 Google Drive 音檔">
+                                <Volume2 size={20} className="mr-1" /> <span className="text-sm font-bold hidden md:inline">測試播放</span>
+                            </button>
+
+                            {isDeleting === safeKey ? (
+                              <div className="flex space-x-2">
+                                <button onClick={() => confirmDelete(safeKey)} className="text-xs bg-red-500 text-white px-3 py-2 rounded-lg font-bold shadow-md">確認刪除</button>
+                                <button onClick={() => setIsDeleting(null)} className="text-xs bg-stone-200 text-stone-700 px-3 py-2 rounded-lg font-bold">取消</button>
+                              </div>
+                            ) : (
+                              <button onClick={() => setIsDeleting(safeKey)} className="text-stone-400 hover:text-red-500 p-2 hover:bg-red-50 rounded-lg"><Trash2 size={20} /></button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        function TextRow({ item, playAudio, isTitleRow, audioMappings, getSafeKey }) {
+          const [revealed, setRevealed] = useState(false);
+          useEffect(() => setRevealed(false), [item.tayal]);
+
+          const isSentenceMapped = !!audioMappings[getSafeKey(item.tayal)];
+
+          return (
+            <div className={`p-5 hover:bg-emerald-50/50 rounded-2xl transition-all border flex items-start group shadow-sm ${isTitleRow ? 'bg-emerald-50/80 border-emerald-200' : 'bg-white border-transparent hover:border-emerald-100'}`}>
+              <button onClick={() => playAudio(item.tayal)} className={`p-4 mr-6 rounded-full transition-all shrink-0 shadow-sm border hover:scale-110 active:scale-95 ${isSentenceMapped ? 'bg-emerald-500 text-white border-emerald-600 hover:bg-emerald-600' : 'bg-white text-stone-300 border-stone-200 hover:bg-stone-50'}`} title={isSentenceMapped ? "播放整句" : "尚未綁定音檔"}>
+                <PlayCircle size={32} />
+              </button>
+              <div className="flex-1 pt-1.5 flex flex-col items-start">
+                <p className={`font-extrabold text-stone-800 mb-4 leading-normal flex flex-wrap gap-x-3 gap-y-2 font-serif ${isTitleRow ? 'text-3xl text-emerald-800 border-b-2 border-emerald-200 pb-2 inline-flex' : 'text-4xl'}`}>
+                  {item.tayal.split(' ').map((word, wIdx) => {
+                    const isWordMapped = !!audioMappings[getSafeKey(word)];
+                    return (
+                        <span key={wIdx} onClick={() => playAudio(word)} className={`cursor-pointer px-1 rounded transition-colors inline-block border-b-4 ${isWordMapped ? 'text-emerald-700 border-emerald-300 bg-emerald-50 hover:bg-emerald-100' : 'border-transparent hover:border-stone-300 hover:bg-stone-100'}`} title={isWordMapped ? `播放單字：${word}` : "尚未綁定音檔"}>{word}</span>
+                    )
+                  })}
+                </p>
+                <div onClick={() => setRevealed(!revealed)} className={`cursor-pointer inline-flex items-center px-4 py-2 rounded-xl transition-all border-l-4 select-none ${revealed ? 'border-amber-400 bg-amber-50 text-stone-700' : 'border-stone-300 bg-stone-100 text-stone-400 border shadow-sm'}`}>
+                  {revealed ? <span className="text-xl font-bold tracking-wide">{item.zh}</span> : <><Eye size={20} className="mr-2" /><span className="text-lg font-bold tracking-wide">點擊顯示中文</span></>}
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        function VocabCard({ item, playAudio, audioMappings, getSafeKey }) {
+          const [revealed, setRevealed] = useState(false);
+          useEffect(() => setRevealed(false), [item.word]);
+
+          const isWordMapped = !!audioMappings[getSafeKey(item.word)];
+
+          return (
+            <div className="bg-stone-50 p-6 rounded-2xl border border-stone-200/80 flex items-center justify-between hover:shadow-lg transition-all group hover:-translate-y-1">
+              <div className="flex-1 flex flex-col items-start pr-4">
+                <p className={`text-3xl font-extrabold mb-3 font-serif ${isWordMapped ? 'text-emerald-700' : 'text-stone-700'}`}>{item.word}</p>
+                <div onClick={() => setRevealed(!revealed)} className={`cursor-pointer px-4 py-1.5 rounded-lg shadow-sm inline-flex items-center transition-all select-none border ${revealed ? 'bg-white border-stone-200 text-stone-700' : 'bg-stone-200 border-stone-300 text-stone-400'}`}>
+                  {revealed ? <span className="text-xl font-bold">{item.meaning}</span> : <><Eye size={18} className="mr-2" /><span className="text-base font-bold">點擊看中文</span></>}
+                </div>
+              </div>
+              <button onClick={() => playAudio(item.word)} className={`h-16 w-16 rounded-full flex items-center justify-center shadow-md border transition-all hover:scale-110 active:scale-95 shrink-0 ${isWordMapped ? 'bg-amber-500 text-white border-amber-600 hover:bg-amber-600' : 'bg-white text-stone-300 border-stone-200 hover:bg-stone-50'}`} title={isWordMapped ? "聆聽單字發音" : "尚未綁定音檔"}>
+                <Volume2 size={32} />
+              </button>
+            </div>
+          );
+        }
+
+        function TabButton({ active, onClick, icon, label }) {
+          return (
+            <button onClick={onClick} className={`flex items-center space-x-2 py-4 px-6 transition-all ${active ? 'bg-white text-emerald-700 font-bold rounded-t-2xl shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] border-t-4 border-emerald-500 z-10' : 'bg-stone-200/50 text-stone-500 hover:text-stone-700 hover:bg-stone-200 rounded-t-xl border-t-4 border-transparent mt-1'}`}>
+              {icon} <span className="text-lg tracking-wide">{label}</span>
+            </button>
+          );
+        }
+
+        function TeacherQuizManager({ lesson, customUrl, onUpdateCustomUrl, showToast }) {
+          const [tempUrl, setTempUrl] = useState(customUrl);
+          useEffect(() => setTempUrl(customUrl), [customUrl, lesson.id]);
+          const handleSaveUrl = () => { 
+            onUpdateCustomUrl(tempUrl); 
+            showToast(`mhway su! 【${lesson.title}】測驗任務網址發布成功！`, "success"); 
+          };
+
+          return (
+            <div className="space-y-6">
+              <div className="bg-white p-10 rounded-3xl shadow-lg border-2 border-emerald-100 relative">
+                <h3 className="text-2xl font-bold text-emerald-800 mb-3 flex items-center"><LinkIcon className="mr-3" size={28} />設定 {lesson.title} 試煉網址</h3>
+                <p className="text-stone-600 mb-8 text-lg">請在下方貼上本課的測驗連結。設定完成後，小勇士們就能前往挑戰。</p>
+                <div className="flex flex-col sm:flex-row space-y-4 sm:space-y-0 sm:space-x-4">
+                  <input type="url" placeholder="以 https:// 開頭的網址" className="flex-1 px-5 py-4 border-2 border-stone-300 rounded-2xl focus:border-emerald-500 outline-none" value={tempUrl} onChange={(e) => setTempUrl(e.target.value)} />
+                  <button onClick={handleSaveUrl} className="px-10 py-4 bg-emerald-600 text-white rounded-2xl hover:bg-emerald-700 font-bold text-lg shadow-md">發布任務</button>
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        function StudentQuizView({ lesson, customUrl }) {
+          return (
+            <div className="bg-white rounded-3xl shadow-lg border border-stone-200/60 overflow-hidden min-h-[55vh] flex flex-col">
+              <div className="bg-amber-500 p-8 text-white"><h2 className="font-extrabold text-3xl">{lesson.title} - 智慧試煉任務</h2></div>
+              <div className="p-10 flex-1 flex flex-col items-center justify-center bg-stone-50/50">
+                {customUrl ? (
+                  <div className="w-full max-w-lg flex flex-col items-center border-4 border-dashed border-amber-300 rounded-3xl p-12 bg-white">
+                    <FileText size={80} className="text-amber-500 mb-6" />
+                    <h3 className="text-3xl font-extrabold text-stone-800 mb-4">試煉大門已開啟</h3>
+                    <a href={customUrl} target="_blank" rel="noopener noreferrer" className="bg-amber-500 text-white font-bold py-5 px-12 rounded-full text-xl flex items-center mt-6">
+                      進入試煉場 <ChevronRight size={28} className="ml-3" />
+                    </a>
+                  </div>
+                ) : (
+                  <div className="w-full max-w-lg flex flex-col items-center border-4 border-dashed border-stone-200 rounded-3xl p-12 bg-white">
+                    <GraduationCap size={80} className="text-stone-300 mb-6" />
+                    <h3 className="text-2xl font-bold text-stone-500">耆老還在準備任務...</h3>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
